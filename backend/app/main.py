@@ -13,6 +13,7 @@ from backend.app.core.exceptions import register_exception_handlers
 from backend.app.core.logging import configure_logging
 from backend.app.core.redis import close_redis
 from backend.app.services.bootstrap import ensure_default_project
+from backend.app.services.scan_profile_bootstrap import ensure_default_passive_profile
 
 
 @asynccontextmanager
@@ -20,6 +21,7 @@ async def lifespan(_app: FastAPI):
     configure_logging()
     async with async_session_maker() as session:
         await ensure_default_project(session)
+        await ensure_default_passive_profile(session)
     yield
     await close_redis()
 

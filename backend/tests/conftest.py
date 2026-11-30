@@ -97,6 +97,9 @@ async def _reset_state():
     keys = await redis.keys("hermes:rl:target_register:*")
     if keys:
         await redis.delete(*keys)
+    policy_keys = await redis.keys("hermes:rl:policy:*")
+    if policy_keys:
+        await redis.delete(*policy_keys)
 
     yield
 
