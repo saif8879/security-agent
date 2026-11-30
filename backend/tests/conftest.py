@@ -85,7 +85,8 @@ async def _reset_state():
             text(
                 "TRUNCATE TABLE "
                 "audit_logs, remediation_approvals, security_findings, "
-                "scan_jobs, security_agents, security_targets, users, projects "
+                "scan_jobs, security_agents, authorization_decisions, "
+                "target_scopes, security_targets, users, projects "
                 "RESTART IDENTITY CASCADE"
             )
         )

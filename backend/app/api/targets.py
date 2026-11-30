@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import uuid
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Response
 from redis.asyncio import Redis
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
@@ -13,12 +13,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend.app.api.deps import get_db, require_roles
 from backend.app.core.exceptions import AppError
 from backend.app.core.redis import get_redis
+from backend.app.core.security import Actor
 from backend.app.models.audit_log import AuditLog
-from backend.app.models.enums import AuditDecision, Environment
+from backend.app.models.enums import AuditDecision
 from backend.app.models.project import Project
 from backend.app.models.security_target import SecurityTarget
 from backend.app.schemas.common import PaginatedResponse
-from backend.app.schemas.target import TargetCreate, TargetRead
+from backend.app.schemas.target import TargetCreate, TargetPatch, TargetRead
 from backend.app.services.bootstrap import ensure_default_project
 from backend.app.services.target_authorization import authorize_target_registration
 
@@ -53,6 +54,15 @@ def _is_fk_violation(exc: IntegrityError) -> bool:
         return True
     msg = str(getattr(exc, "orig", None) or exc).lower()
     return "foreign key" in msg
+
+
+async def _get_target_or_404(
+    session: AsyncSession, target_id: uuid.UUID
+) -> SecurityTarget:
+    target = await session.get(SecurityTarget, target_id)
+    if target is None:
+        raise AppError("target not found", status_code=404, code="target_not_found")
+    return target
 
 
 @router.post(
@@ -97,13 +107,17 @@ async def create_target(
         await session.commit()
         raise AppError(auth.reason, status_code=400, code="invalid_target")
 
+    # Validator guarantees name and display_name are both set.
+    assert body.name is not None and body.display_name is not None
+
     target = SecurityTarget(
         project_id=project_id,
         target_type=body.target_type,
         identifier=auth.reason,  # canonical identifier
-        name=body.display_name,
+        name=body.name,
         display_name=body.display_name,
-        environment=Environment.development,
+        environment=body.environment,
+        description=body.description,
         scope_metadata=body.scope_metadata,
         allow_private_network=body.allow_private_network,
         is_active=True,
@@ -149,22 +163,33 @@ async def create_target(
 @router.get(
     "",
     response_model=PaginatedResponse[TargetRead],
-    dependencies=[Depends(require_roles("admin", "operator", "viewer"))],
 )
 async def list_targets(
     limit: int = Query(default=20, ge=1, le=_MAX_LIMIT),
     offset: int = Query(default=0, ge=0),
+    include_inactive: bool = Query(default=False),
+    actor: Actor = Depends(require_roles("admin", "operator", "viewer")),
     session: AsyncSession = Depends(get_db),
 ) -> PaginatedResponse[TargetRead]:
-    total = (
-        await session.execute(select(func.count()).select_from(SecurityTarget))
-    ).scalar_one()
-    result = await session.execute(
-        select(SecurityTarget)
-        .order_by(SecurityTarget.created_at.desc())
-        .limit(limit)
-        .offset(offset)
-    )
+    if include_inactive and actor.role not in ("admin", "operator"):
+        raise AppError(
+            "Insufficient role for this operation",
+            status_code=403,
+            code="forbidden",
+        )
+
+    filters = []
+    if not include_inactive:
+        filters.append(SecurityTarget.is_active.is_(True))
+
+    count_stmt = select(func.count()).select_from(SecurityTarget)
+    list_stmt = select(SecurityTarget).order_by(SecurityTarget.created_at.desc())
+    if filters:
+        count_stmt = count_stmt.where(*filters)
+        list_stmt = list_stmt.where(*filters)
+
+    total = (await session.execute(count_stmt)).scalar_one()
+    result = await session.execute(list_stmt.limit(limit).offset(offset))
     items = list(result.scalars().all())
     return PaginatedResponse(
         items=[TargetRead.model_validate(item) for item in items],
@@ -183,7 +208,49 @@ async def get_target(
     target_id: uuid.UUID,
     session: AsyncSession = Depends(get_db),
 ) -> SecurityTarget:
-    target = await session.get(SecurityTarget, target_id)
-    if target is None:
-        raise AppError("target not found", status_code=404, code="target_not_found")
+    return await _get_target_or_404(session, target_id)
+
+
+@router.patch(
+    "/{target_id}",
+    response_model=TargetRead,
+    dependencies=[Depends(require_roles("admin", "operator"))],
+)
+async def patch_target(
+    target_id: uuid.UUID,
+    body: TargetPatch,
+    session: AsyncSession = Depends(get_db),
+) -> SecurityTarget:
+    target = await _get_target_or_404(session, target_id)
+    data = body.model_dump(exclude_unset=True)
+
+    if "name" in data and data["name"] is not None:
+        target.name = data["name"]
+        target.display_name = data["name"]
+    if "description" in data:
+        target.description = data["description"]
+    if "environment" in data and data["environment"] is not None:
+        target.environment = data["environment"]
+    if "allow_private_network" in data and data["allow_private_network"] is not None:
+        target.allow_private_network = data["allow_private_network"]
+    if "is_active" in data and data["is_active"] is not None:
+        target.is_active = data["is_active"]
+
+    await session.commit()
+    await session.refresh(target)
     return target
+
+
+@router.delete(
+    "/{target_id}",
+    status_code=204,
+    dependencies=[Depends(require_roles("admin"))],
+)
+async def delete_target(
+    target_id: uuid.UUID,
+    session: AsyncSession = Depends(get_db),
+) -> Response:
+    target = await _get_target_or_404(session, target_id)
+    target.is_active = False
+    await session.commit()
+    return Response(status_code=204)

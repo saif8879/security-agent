@@ -30,10 +30,42 @@ async def test_register_target_success(client, api_headers):
     assert body["identifier"] == "example.com"
     assert body["target_type"] == "domain"
     assert body["display_name"] == "Example"
+    assert body["name"] == "Example"
+    assert body["environment"] == "development"
+    assert body["description"] is None
     assert body["allow_private_network"] is False
     assert body["is_active"] is True
     assert "id" in body
     assert "project_id" in body
+
+
+@pytest.mark.asyncio
+async def test_register_with_name_environment_description(client, operator_headers):
+    r = await client.post(
+        "/api/v1/targets",
+        json=_payload(
+            identifier="named.example.com",
+            name="Named Target",
+            display_name=None,
+            environment="staging",
+            description="Staging edge",
+        ),
+        headers=operator_headers,
+    )
+    assert r.status_code == 201
+    body = r.json()
+    assert body["name"] == "Named Target"
+    assert body["display_name"] == "Named Target"
+    assert body["environment"] == "staging"
+    assert body["description"] == "Staging edge"
+
+
+@pytest.mark.asyncio
+async def test_register_rejects_missing_name_and_display_name(client, operator_headers):
+    payload = _payload(identifier="noname.example.com")
+    del payload["display_name"]
+    r = await client.post("/api/v1/targets", json=payload, headers=operator_headers)
+    assert r.status_code == 422
 
 
 @pytest.mark.asyncio
@@ -159,3 +191,188 @@ async def test_list_targets_pagination(client, api_headers):
     body2 = page2.json()
     assert body2["total"] == 3
     assert len(body2["items"]) == 1
+
+
+@pytest.mark.asyncio
+async def test_patch_target_updates_fields(client, operator_headers):
+    created = await client.post(
+        "/api/v1/targets",
+        json=_payload(identifier="patch.example.com", display_name="Before"),
+        headers=operator_headers,
+    )
+    assert created.status_code == 201
+    target_id = created.json()["id"]
+
+    patched = await client.patch(
+        f"/api/v1/targets/{target_id}",
+        json={
+            "name": "After",
+            "description": "Updated desc",
+            "environment": "production",
+            "allow_private_network": True,
+        },
+        headers=operator_headers,
+    )
+    assert patched.status_code == 200
+    body = patched.json()
+    assert body["name"] == "After"
+    assert body["display_name"] == "After"
+    assert body["description"] == "Updated desc"
+    assert body["environment"] == "production"
+    assert body["allow_private_network"] is True
+
+
+@pytest.mark.asyncio
+async def test_patch_target_viewer_forbidden(client, operator_headers, viewer_headers):
+    created = await client.post(
+        "/api/v1/targets",
+        json=_payload(identifier="patch-viewer.example.com"),
+        headers=operator_headers,
+    )
+    assert created.status_code == 201
+    target_id = created.json()["id"]
+
+    r = await client.patch(
+        f"/api/v1/targets/{target_id}",
+        json={"description": "nope"},
+        headers=viewer_headers,
+    )
+    assert r.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_soft_delete_admin_sets_inactive(client, admin_headers, operator_headers):
+    created = await client.post(
+        "/api/v1/targets",
+        json=_payload(identifier="delete.example.com"),
+        headers=operator_headers,
+    )
+    assert created.status_code == 201
+    target_id = created.json()["id"]
+
+    deleted = await client.delete(
+        f"/api/v1/targets/{target_id}",
+        headers=admin_headers,
+    )
+    assert deleted.status_code == 204
+
+    fetched = await client.get(
+        f"/api/v1/targets/{target_id}",
+        headers=admin_headers,
+    )
+    assert fetched.status_code == 200
+    assert fetched.json()["is_active"] is False
+
+
+@pytest.mark.asyncio
+async def test_soft_delete_operator_forbidden(client, operator_headers):
+    created = await client.post(
+        "/api/v1/targets",
+        json=_payload(identifier="delete-op.example.com"),
+        headers=operator_headers,
+    )
+    assert created.status_code == 201
+    target_id = created.json()["id"]
+
+    r = await client.delete(
+        f"/api/v1/targets/{target_id}",
+        headers=operator_headers,
+    )
+    assert r.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_list_excludes_inactive_by_default(
+    client, admin_headers, operator_headers, viewer_headers
+):
+    active = await client.post(
+        "/api/v1/targets",
+        json=_payload(identifier="active.example.com"),
+        headers=operator_headers,
+    )
+    inactive = await client.post(
+        "/api/v1/targets",
+        json=_payload(identifier="inactive.example.com"),
+        headers=operator_headers,
+    )
+    assert active.status_code == 201
+    assert inactive.status_code == 201
+    inactive_id = inactive.json()["id"]
+
+    deleted = await client.delete(
+        f"/api/v1/targets/{inactive_id}",
+        headers=admin_headers,
+    )
+    assert deleted.status_code == 204
+
+    listed = await client.get("/api/v1/targets", headers=viewer_headers)
+    assert listed.status_code == 200
+    body = listed.json()
+    assert body["total"] == 1
+    assert len(body["items"]) == 1
+    assert body["items"][0]["identifier"] == "active.example.com"
+    assert all(item["is_active"] for item in body["items"])
+
+
+@pytest.mark.asyncio
+async def test_list_include_inactive_operator(
+    client, admin_headers, operator_headers
+):
+    active = await client.post(
+        "/api/v1/targets",
+        json=_payload(identifier="keep.example.com"),
+        headers=operator_headers,
+    )
+    inactive = await client.post(
+        "/api/v1/targets",
+        json=_payload(identifier="gone.example.com"),
+        headers=operator_headers,
+    )
+    assert active.status_code == 201
+    assert inactive.status_code == 201
+
+    deleted = await client.delete(
+        f"/api/v1/targets/{inactive.json()['id']}",
+        headers=admin_headers,
+    )
+    assert deleted.status_code == 204
+
+    listed = await client.get(
+        "/api/v1/targets",
+        params={"include_inactive": True},
+        headers=operator_headers,
+    )
+    assert listed.status_code == 200
+    body = listed.json()
+    assert body["total"] == 2
+    ids = {item["identifier"] for item in body["items"]}
+    assert ids == {"keep.example.com", "gone.example.com"}
+
+
+@pytest.mark.asyncio
+async def test_list_include_inactive_viewer_forbidden(client, viewer_headers):
+    r = await client.get(
+        "/api/v1/targets",
+        params={"include_inactive": True},
+        headers=viewer_headers,
+    )
+    assert r.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_patch_is_active_false_soft_deactivates(client, operator_headers):
+    created = await client.post(
+        "/api/v1/targets",
+        json=_payload(identifier="patch-inactive.example.com"),
+        headers=operator_headers,
+    )
+    assert created.status_code == 201
+    target_id = created.json()["id"]
+
+    patched = await client.patch(
+        f"/api/v1/targets/{target_id}",
+        json={"is_active": False},
+        headers=operator_headers,
+    )
+    assert patched.status_code == 200
+    assert patched.json()["is_active"] is False
