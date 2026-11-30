@@ -10,7 +10,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.app.api.deps import get_db, require_api_key
+from backend.app.api.deps import get_db, require_roles
 from backend.app.core.exceptions import AppError
 from backend.app.core.redis import get_redis
 from backend.app.models.audit_log import AuditLog
@@ -59,7 +59,7 @@ def _is_fk_violation(exc: IntegrityError) -> bool:
     "",
     response_model=TargetRead,
     status_code=201,
-    dependencies=[Depends(require_api_key)],
+    dependencies=[Depends(require_roles("admin", "operator"))],
 )
 async def create_target(
     body: TargetCreate,
@@ -147,7 +147,7 @@ async def create_target(
 @router.get(
     "",
     response_model=PaginatedResponse[TargetRead],
-    dependencies=[Depends(require_api_key)],
+    dependencies=[Depends(require_roles("admin", "operator", "viewer"))],
 )
 async def list_targets(
     limit: int = Query(default=20, ge=1, le=_MAX_LIMIT),
@@ -175,7 +175,7 @@ async def list_targets(
 @router.get(
     "/{target_id}",
     response_model=TargetRead,
-    dependencies=[Depends(require_api_key)],
+    dependencies=[Depends(require_roles("admin", "operator", "viewer"))],
 )
 async def get_target(
     target_id: uuid.UUID,

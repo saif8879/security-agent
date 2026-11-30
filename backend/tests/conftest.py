@@ -2,6 +2,14 @@
 
 from __future__ import annotations
 
+import os
+
+# Ensure role map for RBAC tests before Settings / app import (cache-safe).
+os.environ.setdefault(
+    "HERMES_API_KEYS_JSON",
+    '{"admin-key":"admin","operator-key":"operator","viewer-key":"viewer"}',
+)
+
 import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
@@ -15,9 +23,13 @@ from backend.app.services.bootstrap import ensure_default_project
 
 pytest_plugins: list[str] = []
 
+# Clear cached settings in case another import warmed an empty cache.
+get_settings.cache_clear()
+
 
 @pytest.fixture(scope="session")
 def settings():
+    get_settings.cache_clear()
     return get_settings()
 
 
@@ -35,7 +47,23 @@ def _require_hermes_test_database(settings):
 
 @pytest.fixture
 def api_headers(settings) -> dict[str, str]:
+    """Lone HERMES_API_KEY → admin (backward-compatible existing suites)."""
     return {"X-API-Key": settings.hermes_api_key}
+
+
+@pytest.fixture
+def admin_headers() -> dict[str, str]:
+    return {"X-API-Key": "admin-key"}
+
+
+@pytest.fixture
+def operator_headers() -> dict[str, str]:
+    return {"X-API-Key": "operator-key"}
+
+
+@pytest.fixture
+def viewer_headers() -> dict[str, str]:
+    return {"X-API-Key": "viewer-key"}
 
 
 @pytest_asyncio.fixture
