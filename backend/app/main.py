@@ -2,7 +2,10 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
+from backend.app.api import agents as agents_api
+from backend.app.api import findings as findings_api
 from backend.app.api import health as health_api
+from backend.app.api import scans as scans_api
 from backend.app.api import targets as targets_api
 from backend.app.core.db import async_session_maker
 from backend.app.core.exceptions import register_exception_handlers
@@ -29,6 +32,9 @@ app = FastAPI(
 register_exception_handlers(app)
 app.include_router(health_api.router)
 app.include_router(targets_api.router)
+app.include_router(findings_api.router)
+app.include_router(scans_api.router)
+app.include_router(agents_api.router)
 
 
 @app.get("/")
