@@ -14,7 +14,7 @@ from backend.app.api.deps import get_db, require_roles
 from backend.app.core.exceptions import AppError
 from backend.app.core.redis import get_redis
 from backend.app.models.audit_log import AuditLog
-from backend.app.models.enums import AuditDecision
+from backend.app.models.enums import AuditDecision, Environment
 from backend.app.models.project import Project
 from backend.app.models.security_target import SecurityTarget
 from backend.app.schemas.common import PaginatedResponse
@@ -101,7 +101,9 @@ async def create_target(
         project_id=project_id,
         target_type=body.target_type,
         identifier=auth.reason,  # canonical identifier
+        name=body.display_name,
         display_name=body.display_name,
+        environment=Environment.development,
         scope_metadata=body.scope_metadata,
         allow_private_network=body.allow_private_network,
         is_active=True,

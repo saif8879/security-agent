@@ -2,13 +2,40 @@ import enum
 
 
 class TargetType(str, enum.Enum):
-    web = "web"
+    domain = "domain"
     api = "api"
-    repo = "repo"
-    linux = "linux"
-    aws = "aws"
-    cloudflare = "cloudflare"
-    docker = "docker"
+    ip_range = "ip_range"
+    repository = "repository"
+    server = "server"
+
+
+class Environment(str, enum.Enum):
+    development = "development"
+    staging = "staging"
+    production = "production"
+
+
+class ScopeType(str, enum.Enum):
+    domain = "domain"
+    hostname = "hostname"
+    ip = "ip"
+    cidr = "cidr"
+    repository = "repository"
+
+
+class ScopePermission(str, enum.Enum):
+    passive = "passive"
+    active = "active"
+
+
+class ScanMode(str, enum.Enum):
+    passive = "passive"
+    active = "active"
+
+
+class DecisionVerdict(str, enum.Enum):
+    allowed = "allowed"
+    denied = "denied"
 
 
 class ScanStatus(str, enum.Enum):

@@ -41,15 +41,31 @@ def canonicalize_identifier(target_type: TargetType, raw: str) -> str:
     if not value:
         raise IdentifierValidationError("identifier is required")
 
-    if target_type in (TargetType.web, TargetType.api):
+    if target_type in (TargetType.domain, TargetType.api):
         return _canonicalize_web_api(value)
 
-    if target_type in (TargetType.linux, TargetType.docker):
+    if target_type == TargetType.server:
         return _canonicalize_host_or_name(value)
+
+    if target_type == TargetType.ip_range:
+        return _canonicalize_ip_range(value)
+
+    if target_type == TargetType.repository:
+        if not _CLOUD_ID_RE.match(value):
+            raise IdentifierValidationError("invalid identifier format")
+        return value
 
     if not _CLOUD_ID_RE.match(value):
         raise IdentifierValidationError("invalid identifier format")
     return value
+
+
+def _canonicalize_ip_range(value: str) -> str:
+    try:
+        network = ipaddress.ip_network(value, strict=False)
+    except ValueError as exc:
+        raise IdentifierValidationError("invalid IP or CIDR") from exc
+    return str(network)
 
 
 def _canonicalize_web_api(value: str) -> str:

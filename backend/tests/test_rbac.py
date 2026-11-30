@@ -7,7 +7,7 @@ import pytest
 
 def _payload(**overrides):
     base = {
-        "target_type": "web",
+        "target_type": "domain",
         "identifier": "rbac.example.com",
         "display_name": "RBAC Example",
         "scope_metadata": {},

@@ -12,7 +12,7 @@ from backend.app.services.bootstrap import ensure_default_project
 
 def _payload(**overrides):
     base = {
-        "target_type": "web",
+        "target_type": "domain",
         "identifier": "example.com",
         "display_name": "Example",
         "scope_metadata": {},
@@ -28,7 +28,7 @@ async def test_register_target_success(client, api_headers):
     assert r.status_code == 201
     body = r.json()
     assert body["identifier"] == "example.com"
-    assert body["target_type"] == "web"
+    assert body["target_type"] == "domain"
     assert body["display_name"] == "Example"
     assert body["allow_private_network"] is False
     assert body["is_active"] is True

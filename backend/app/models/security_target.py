@@ -1,12 +1,12 @@
 import uuid
 from typing import Any
 
-from sqlalchemy import Boolean, Enum as SAEnum, ForeignKey, String, UniqueConstraint
+from sqlalchemy import Boolean, Enum as SAEnum, ForeignKey, String, Text, UniqueConstraint
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from backend.app.models.base import Base, TimestampMixin, UUIDPrimaryKeyMixin
-from backend.app.models.enums import TargetType
+from backend.app.models.enums import Environment, TargetType
 
 
 class SecurityTarget(UUIDPrimaryKeyMixin, TimestampMixin, Base):
@@ -36,7 +36,19 @@ class SecurityTarget(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         nullable=False,
     )
     identifier: Mapped[str] = mapped_column(String(512), nullable=False)
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
     display_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    environment: Mapped[Environment] = mapped_column(
+        SAEnum(
+            Environment,
+            name="environment",
+            native_enum=True,
+            values_callable=lambda enum_cls: [member.value for member in enum_cls],
+        ),
+        nullable=False,
+        default=Environment.development,
+    )
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
     scope_metadata: Mapped[dict[str, Any]] = mapped_column(
         JSONB, nullable=False, default=dict
     )
