@@ -15,12 +15,18 @@ from backend.app.core.config import get_settings
 from backend.app.models.audit_log import AuditLog
 from backend.app.models.enums import AuditDecision, TargetType
 from backend.app.models.security_target import SecurityTarget
+from backend.app.services.network_policy import (
+    METADATA_HOSTS,
+    METADATA_IP,
+    is_blocked_special,
+    parse_cidr,
+    parse_ip,
+)
 
 _DOMAIN_RE = re.compile(
     r"^(?=.{1,253}$)(?!-)[A-Za-z0-9-]{1,63}(?<!-)"
     r"(?:\.(?!-)[A-Za-z0-9-]{1,63}(?<!-))*$"
 )
-_METADATA_HOSTS = frozenset({"metadata.google.internal"})
 _CLOUD_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/:@-]{0,511}$")
 
 
@@ -62,7 +68,7 @@ def canonicalize_identifier(target_type: TargetType, raw: str) -> str:
 
 def _canonicalize_ip_range(value: str) -> str:
     try:
-        network = ipaddress.ip_network(value, strict=False)
+        network = parse_cidr(value)
     except ValueError as exc:
         raise IdentifierValidationError("invalid IP or CIDR") from exc
     return str(network)
@@ -103,15 +109,15 @@ def _canonicalize_host_or_name(value: str) -> str:
 
 def _looks_like_ipv6(value: str) -> bool:
     try:
-        ipaddress.IPv6Address(value.strip("[]"))
-        return True
+        ip = parse_ip(value)
     except ValueError:
         return False
+    return isinstance(ip, ipaddress.IPv6Address)
 
 
 def _looks_like_ip_or_domain(value: str) -> bool:
     try:
-        ipaddress.ip_address(value.strip("[]"))
+        parse_ip(value)
         return True
     except ValueError:
         return bool(_DOMAIN_RE.match(value))
@@ -122,8 +128,7 @@ def _normalize_host(host: str) -> str:
     if host.startswith("[") and host.endswith("]"):
         host = host[1:-1]
     try:
-        ip = ipaddress.ip_address(host)
-        return str(ip)
+        return str(parse_ip(host))
     except ValueError:
         pass
     if not _DOMAIN_RE.match(host):
@@ -132,30 +137,25 @@ def _normalize_host(host: str) -> str:
 
 
 def network_scope_blocked(identifier: str, allow_private_network: bool) -> str | None:
-    """Return a deny reason if the identifier is out of network scope, else None."""
+    """Return a deny reason if the identifier is out of network scope, else None.
+
+    Registration always denies cloud metadata hosts/IPs even when
+    ``allow_private_network`` is True (stricter than scope validation).
+    """
     host = identifier.strip().lower().rstrip(".")
-    if host in _METADATA_HOSTS:
+    if host in METADATA_HOSTS:
         return "cloud metadata host is not allowed"
 
     try:
-        ip = ipaddress.ip_address(host)
+        ip = parse_ip(host)
     except ValueError:
         return None
 
-    if ip == ipaddress.ip_address("169.254.169.254"):
+    # Hard-deny metadata at registration regardless of allow_private_network.
+    if ip == METADATA_IP:
         return "cloud metadata address is not allowed"
 
-    if allow_private_network:
-        return None
-
-    if (
-        ip.is_private
-        or ip.is_loopback
-        or ip.is_link_local
-        or ip.is_reserved
-        or ip.is_multicast
-        or ip.is_unspecified
-    ):
+    if is_blocked_special(ip, allow_private=allow_private_network):
         return "private/loopback/link-local addresses require allow_private_network"
     return None
 
