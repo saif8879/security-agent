@@ -15,6 +15,7 @@ from backend.app.core.exceptions import AppError
 from backend.app.core.redis import get_redis
 from backend.app.models.audit_log import AuditLog
 from backend.app.models.enums import AuditDecision
+from backend.app.models.project import Project
 from backend.app.models.security_target import SecurityTarget
 from backend.app.schemas.common import PaginatedResponse
 from backend.app.schemas.target import TargetCreate, TargetRead
@@ -24,6 +25,34 @@ from backend.app.services.target_authorization import authorize_target_registrat
 router = APIRouter(prefix="/api/v1/targets", tags=["targets"])
 
 _MAX_LIMIT = 100
+_PG_UNIQUE_VIOLATION = "23505"
+_PG_FOREIGN_KEY_VIOLATION = "23503"
+_TARGET_UNIQUE_CONSTRAINT = "uq_security_targets_project_type_identifier"
+
+
+def _integrity_sqlstate(exc: IntegrityError) -> str | None:
+    """Best-effort Postgres SQLSTATE from a wrapped IntegrityError."""
+    orig = getattr(exc, "orig", None)
+    while orig is not None:
+        code = getattr(orig, "sqlstate", None) or getattr(orig, "pgcode", None)
+        if code:
+            return str(code)
+        orig = getattr(orig, "__cause__", None)
+    return None
+
+
+def _is_unique_violation(exc: IntegrityError) -> bool:
+    if _integrity_sqlstate(exc) == _PG_UNIQUE_VIOLATION:
+        return True
+    msg = str(getattr(exc, "orig", None) or exc).lower()
+    return _TARGET_UNIQUE_CONSTRAINT in msg or "unique" in msg and "violat" in msg
+
+
+def _is_fk_violation(exc: IntegrityError) -> bool:
+    if _integrity_sqlstate(exc) == _PG_FOREIGN_KEY_VIOLATION:
+        return True
+    msg = str(getattr(exc, "orig", None) or exc).lower()
+    return "foreign key" in msg
 
 
 @router.post(
@@ -42,6 +71,15 @@ async def create_target(
         project_id = project.id
     else:
         project_id = body.project_id
+        project = (
+            await session.execute(select(Project).where(Project.id == project_id))
+        ).scalar_one_or_none()
+        if project is None:
+            raise AppError(
+                "project not found",
+                status_code=400,
+                code="project_not_found",
+            )
 
     auth = await authorize_target_registration(
         session,
@@ -73,6 +111,14 @@ async def create_target(
         await session.commit()
     except IntegrityError as exc:
         await session.rollback()
+        if _is_fk_violation(exc):
+            raise AppError(
+                "project not found",
+                status_code=400,
+                code="project_not_found",
+            ) from exc
+        if not _is_unique_violation(exc):
+            raise
         session.add(
             AuditLog(
                 project_id=project_id,

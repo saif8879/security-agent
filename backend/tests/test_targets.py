@@ -2,7 +2,12 @@
 
 from __future__ import annotations
 
+import uuid
+
 import pytest
+
+from backend.app.core.db import async_session_maker
+from backend.app.services.bootstrap import ensure_default_project
 
 
 def _payload(**overrides):
@@ -39,6 +44,29 @@ async def test_register_duplicate_returns_409(client, api_headers):
     assert second.status_code == 409
     err = second.json()["error"]
     assert err["code"] == "duplicate_target"
+
+
+@pytest.mark.asyncio
+async def test_register_unknown_project_returns_400_not_409(client, api_headers):
+    missing_project_id = str(uuid.uuid4())
+    r = await client.post(
+        "/api/v1/targets",
+        json=_payload(project_id=missing_project_id),
+        headers=api_headers,
+    )
+    assert r.status_code == 400
+    err = r.json()["error"]
+    assert err["code"] == "project_not_found"
+
+
+@pytest.mark.asyncio
+async def test_ensure_default_project_idempotent():
+    async with async_session_maker() as session:
+        first = await ensure_default_project(session)
+        second = await ensure_default_project(session)
+    assert first.id == second.id
+    assert first.slug == "default"
+    assert second.slug == "default"
 
 
 @pytest.mark.asyncio
