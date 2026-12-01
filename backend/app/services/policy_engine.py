@@ -253,6 +253,19 @@ async def _persist_decision(
     return PolicyResult(allowed=allowed, reason=reason, decision_id=row.id)
 
 
+def _permission_restrictiveness(permission: ScopePermission) -> int:
+    """Lower rank = more restrictive (passive < active for allowing active actions)."""
+    if permission == ScopePermission.passive:
+        return 0
+    if permission == ScopePermission.active:
+        return 1
+    return 0
+
+
+def _most_restrictive_scope(candidates: list[TargetScope]) -> TargetScope:
+    return min(candidates, key=lambda s: _permission_restrictiveness(s.permission))
+
+
 def _match_requested_scope(
     scopes: list[TargetScope],
     requested_scope: dict[str, Any],
@@ -282,18 +295,30 @@ def _match_requested_scope(
     matched: TargetScope | None = None
 
     if req_type == ScopeType.ip:
+        # Deterministic: exact IP always beats covering CIDR; overlapping CIDRs
+        # take the most restrictive permission (passive wins over active).
+        exact_matches: list[TargetScope] = []
+        cidr_matches: list[TargetScope] = []
+        try:
+            addr = parse_ip(canonical)
+        except ValueError:
+            return None, "invalid IP address"
+
         for scope in scopes:
             if scope.scope_type == ScopeType.ip and scope.scope_value == canonical:
-                matched = scope
-                break
-            if scope.scope_type == ScopeType.cidr:
+                exact_matches.append(scope)
+            elif scope.scope_type == ScopeType.cidr:
                 try:
-                    if parse_ip(canonical) in parse_cidr(scope.scope_value):
-                        matched = scope
-                        break
+                    if addr in parse_cidr(scope.scope_value):
+                        cidr_matches.append(scope)
                 except ValueError:
                     continue
-        if matched is None:
+
+        if exact_matches:
+            matched = _most_restrictive_scope(exact_matches)
+        elif cidr_matches:
+            matched = _most_restrictive_scope(cidr_matches)
+        else:
             return None, "requested IP is not in registered scopes"
     else:
         for scope in scopes:

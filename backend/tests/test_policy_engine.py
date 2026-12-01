@@ -368,6 +368,83 @@ async def test_default_deny_unknown_action_and_missing_target():
 
 
 @pytest.mark.asyncio
+async def test_exact_ip_passive_beats_covering_cidr_active_for_active_action():
+    """Exact IP scope wins over covering CIDR; passive IP must not elevate via active CIDR."""
+    redis = get_redis()
+    async with async_session_maker() as session:
+        target = await _make_target(session, identifier="overlap.example.com")
+        # Insert CIDR (active) first so DB order would privilege it under first-hit matching.
+        await _add_scope(
+            session,
+            target,
+            scope_type=ScopeType.cidr,
+            scope_value="8.8.8.0/24",
+            permission=ScopePermission.active,
+        )
+        await _add_scope(
+            session,
+            target,
+            scope_type=ScopeType.ip,
+            scope_value="8.8.8.8",
+            permission=ScopePermission.passive,
+        )
+        active_profile = await _make_profile(session, scan_mode=ScanMode.active)
+        await session.commit()
+
+        result = await check_authorization(
+            session,
+            redis,
+            actor=_operator(),
+            target_id=target.id,
+            action="scan.active",
+            requested_scope={"type": "ip", "value": "8.8.8.8"},
+            scan_profile_id=active_profile.id,
+        )
+
+        assert result.allowed is False
+        assert "active" in result.reason.lower() and "permission" in result.reason.lower()
+        assert result.decision_id is not None
+
+
+@pytest.mark.asyncio
+async def test_overlapping_cidrs_use_most_restrictive_permission():
+    """With no exact IP, overlapping CIDRs take the most restrictive permission."""
+    redis = get_redis()
+    async with async_session_maker() as session:
+        target = await _make_target(session, identifier="cidr-overlap.example.com")
+        await _add_scope(
+            session,
+            target,
+            scope_type=ScopeType.cidr,
+            scope_value="1.1.1.0/24",
+            permission=ScopePermission.active,
+        )
+        await _add_scope(
+            session,
+            target,
+            scope_type=ScopeType.cidr,
+            scope_value="1.1.1.0/28",
+            permission=ScopePermission.passive,
+        )
+        active_profile = await _make_profile(session, scan_mode=ScanMode.active)
+        await session.commit()
+
+        result = await check_authorization(
+            session,
+            redis,
+            actor=_operator(),
+            target_id=target.id,
+            action="scan.active",
+            requested_scope={"type": "ip", "value": "1.1.1.1"},
+            scan_profile_id=active_profile.id,
+        )
+
+        assert result.allowed is False
+        assert "active" in result.reason.lower() and "permission" in result.reason.lower()
+        assert result.decision_id is not None
+
+
+@pytest.mark.asyncio
 async def test_authorization_decision_row_written_with_actor_fingerprint():
     redis = get_redis()
     async with async_session_maker() as session:
